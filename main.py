@@ -14,21 +14,30 @@ Expose le traitement des PV PDF en API :
 
 import shutil
 import sqlite3
+import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Annotated
 
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from fastapi import Query, Request
+
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Depends
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from parser import parse_pv_pdf
+from sqlmodel import Session, select
+from database.database import get_session, create_db_and_tables
 
 # from excel_manager import HAIR_TTC_FORFAIT, add_to_excel, parse_pv_pdf
 from excel_manager import add_pv_to_excel, get_excel_stats, get_all_pvs
 from helpers import HAIR_TTC_FORFAIT, get_monthly_excel, save_and_validate_pdf, validate_parsed_data
+from logger_config import clear_logs, get_logger, read_logs
+from models.sinistre import Sinistre
+
+logger = get_logger()
 
 
 
@@ -40,15 +49,80 @@ BASE_DIR = Path(__file__).resolve().parent
 STORAGE_DIR = BASE_DIR / "storage" / "app"
 PV_DIR = STORAGE_DIR / "pv"     
 RECAP_DIR = STORAGE_DIR / "recap"  
-DB_PATH = STORAGE_DIR / "expert_excel.db"
+DB_PATH = BASE_DIR / "databsae" / "expert_excel.db"
 EXCEL_PATH = STORAGE_DIR / "RECAP_HONORAIRE.xlsx"
 MAX_PDF_SIZE = 20 * 1024 * 1024  
 
+# ───────────────────────────────────────────────────────────────
+# MODÈLES
+# ───────────────────────────────────────────────────────────────
+SessionDep = Annotated[Session, Depends(get_session)]
+
+class PVResponse(BaseModel):
+    success: bool
+    message: str
+    data: Optional[dict] = None
+    errors: Optional[list] = None
+
+
+
+# ───────────────────────────────────────────────────────────────
+# BASE DE DONNÉES SQLITE
+# ───────────────────────────────────────────────────────────────
+# @contextmanager
+# def get_db():
+#     """Fournit une connexion SQLite avec commit/rollback automatiques."""
+#     conn = sqlite3.connect(DB_PATH)
+#     conn.row_factory = sqlite3.Row
+#     try:
+#         yield conn
+#         conn.commit()
+#     except Exception as e:
+#         logger.exception("Erreur lors de l'accès à la base de données : %s", e)
+#         conn.rollback()
+#         raise
+#     finally:
+#         conn.close()
+
+
+# def init_db():
+#     """Crée la table des sinistres si elle n'existe pas."""
+#     with get_db() as conn:
+#         conn.execute("""
+#             CREATE TABLE IF NOT EXISTS sinistres (
+#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+#                 assure TEXT NOT NULL,
+#                 tiers TEXT,
+#                 sinistre TEXT NOT NULL,
+#                 date_accident TEXT,
+#                 montant_dommage REAL NOT NULL,
+#                 hair_ttc REAL NOT NULL,
+#                 excel_file TEXT NOT NULL,
+#                 excel_row INTEGER NOT NULL,
+#                 created_at TEXT NOT NULL
+#             )
+#         """)
+
+
+# @asynccontextmanager
+# async def lifespan(app: FastAPI):
+#     init_db()
+#     logger.info("API démarrée, stockage prêt, base de données initialisée.")
+
+
 app = FastAPI(
+    # lifespan=lifespan,
     title="PV Excel Automation API",
     description="API pour parser des PVs PDF et les ajouter automatiquement au fichier Excel récapitulatif.",
     version="1.0.0",
 )
+
+@app.on_event("startup")
+def on_startup():
+    PV_DIR.mkdir(parents=True, exist_ok=True)
+    RECAP_DIR.mkdir(parents=True, exist_ok=True)
+    create_db_and_tables()
+    logger.info("API démarrée, stockage prêt, base de données initialisée.")
 
 # CORS pour le frontend React
 app.add_middleware(
@@ -61,66 +135,27 @@ app.add_middleware(
 
 
 # ───────────────────────────────────────────────────────────────
-# MODÈLES
+# LOGGING / DEBUG
 # ───────────────────────────────────────────────────────────────
-class PVData(BaseModel):
-    assure: str
-    tiers: Optional[str] = None
-    sinistre: str
-    date_accident: str
-    montant_dommage: float
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    """Trace chaque requête HTTP : méthode, chemin, statut, durée."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    duree_ms = (time.perf_counter() - start) * 1000
+    log = logger.warning if response.status_code >= 400 else logger.info
+    log(
+        "%s %s → %s (%.1f ms)",
+        request.method, request.url.path, response.status_code, duree_ms,
+    )
+    return response
 
 
-class PVResponse(BaseModel):
-    success: bool
-    message: str
-    data: Optional[dict] = None
-    errors: Optional[list] = None
-
-
-# ───────────────────────────────────────────────────────────────
-# BASE DE DONNÉES SQLITE
-# ───────────────────────────────────────────────────────────────
-@contextmanager
-def get_db():
-    """Fournit une connexion SQLite avec commit/rollback automatiques."""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def init_db():
-    """Crée la table des sinistres si elle n'existe pas."""
-    with get_db() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS sinistres (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                assure TEXT NOT NULL,
-                tiers TEXT,
-                sinistre TEXT NOT NULL,
-                date_accident TEXT,
-                montant_dommage REAL NOT NULL,
-                hair_ttc REAL NOT NULL,
-                excel_file TEXT NOT NULL,
-                excel_row INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    PV_DIR.mkdir(parents=True, exist_ok=True)
-    RECAP_DIR.mkdir(parents=True, exist_ok=True)
-    init_db()
-
+@app.exception_handler(Exception)
+async def log_unhandled_exception(request: Request, exc: Exception):
+    """Trace toute exception non gérée avec sa pile complète."""
+    logger.exception("Erreur non gérée sur %s %s : %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=500, content={"detail": f"Erreur interne : {exc}"})
 
 # ───────────────────────────────────────────────────────────────
 # ENDPOINTS
@@ -140,16 +175,17 @@ async def stats():
 
 
 @app.get("/sinistres")
-def list_sinistres():
+def read_sinistres(
+    session: SessionDep,
+    offset: int = 0,
+    limit: Annotated[int, Query(le=100)] = 100,
+) -> list[Sinistre]:
     """Liste tous les sinistres enregistrés en base."""
-    with get_db() as conn:
-        rows = conn.execute(
-            "SELECT * FROM sinistres ORDER BY id DESC"
-        ).fetchall()
-    return [dict(r) for r in rows]
+    sinistres = session.exec(select(Sinistre).offset(offset).limit(limit)).all()
+    return sinistres
 
 @app.post("/pvs", status_code=201)
-async def process_pv(files: list[UploadFile] = File(...)):
+async def create_sinistre(files: list[UploadFile], session: SessionDep):
     """
     Traite un ou plusieurs PV PDF :
     validation → parsing → écriture Excel mensuel → enregistrement SQLite,
@@ -157,6 +193,9 @@ async def process_pv(files: list[UploadFile] = File(...)):
     """
     if not files:
         raise HTTPException(400, "Aucun fichier fourni.")
+
+    logger.info("POST /pvs : réception de %d fichier(s) : %s",
+                len(files), [f.filename for f in files])
 
     # 1. Validation et sauvegarde temporaire de tous les PDF
     pdf_paths = []
@@ -180,6 +219,7 @@ async def process_pv(files: list[UploadFile] = File(...)):
                 parsed.append((filename, data))
 
         if errors:
+            logger.warning("POST /pvs : validation échouée : %s", errors)
             raise HTTPException(
                 422,
                 detail={"message": "Champs manquants ou invalides", "errors": errors},
@@ -190,21 +230,25 @@ async def process_pv(files: list[UploadFile] = File(...)):
         for filename, data in parsed:
             excel_path = get_monthly_excel()
             excel_row, total, _backup = add_pv_to_excel(data, str(excel_path))
-            with get_db() as conn:
-                cursor = conn.execute(
-                    """INSERT INTO sinistres
-                       (assure, tiers, sinistre, date_accident, montant_dommage,
-                        hair_ttc, excel_file, excel_row, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        data["assure"], data["tiers"], data["sinistre"],
-                        data["date_accident"], data["montant_dommage"],
-                        HAIR_TTC_FORFAIT, excel_path.name, excel_row,
-                        datetime.now().isoformat(timespec="seconds"),
-                    ),
-                )
+            added_sinistre = Sinistre(
+                assure=data["assure"],
+                tiers=data["tiers"],
+                sinistre=data["sinistre"],
+                date_accident=data["date_accident"],
+                montant_dommage=data["montant_dommage"],
+                hair_ttc=HAIR_TTC_FORFAIT,
+                excel_file=excel_path.name,
+                excel_row=excel_row,
+                created_at=datetime.now().isoformat(timespec="seconds"),
+            )
+            session.add(added_sinistre)
+
+            logger.info(
+                "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
+                data["sinistre"], data["assure"], excel_path.name, excel_row,
+            )
             results.append({
-                "id": cursor.lastrowid,
+                "id": added_sinistre.id,
                 "fichier": filename,
                 **data,
                 "hair_ttc": HAIR_TTC_FORFAIT,
@@ -214,6 +258,9 @@ async def process_pv(files: list[UploadFile] = File(...)):
             })
 
         return JSONResponse(status_code=201, content={"traites": len(results), "resultats": results})
+    except Exception as e:
+        logger.exception("POST /pvs : erreur lors du traitement des PVs : %s", e)
+        raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
     finally:
         # 4. Suppression des PDF temporaires dans tous les cas
         for _filename, pdf_path in pdf_paths:
@@ -338,19 +385,20 @@ async def add_pv(
         )
 
     except Exception as e:
+        logger.exception("POST /add : erreur lors de l'ajout de « %s »", file.filename)
         raise HTTPException(500, f"Erreur: {str(e)}")
     finally:
         # Garder le PDF dans uploads pour archive
         pass
 
-
 @app.post("/add-manual", response_model=PVResponse)
 async def add_manual(
-    assure: str = Form(...),
-    sinistre: str = Form(...),
-    date_accident: str = Form(...),
-    montant_dommage: float = Form(...),
-    tiers: Optional[str] = Form(None),
+    assure: str,
+    sinistre: str,
+    date_accident: str,
+    montant_dommage: float,
+    tiers: Optional[str],
+    session: SessionDep,
 ):
     """
     Ajoute manuellement un PV sans fichier PDF.
@@ -368,6 +416,19 @@ async def add_manual(
 
     try:
         result = add_pv_to_excel(data, str(EXCEL_PATH))
+        sinistre_entry = Sinistre(
+            assure=data["assure"],
+            tiers=data["tiers"],
+            sinistre=data["sinistre"],
+            date_accident=data["date_accident"],
+            montant_dommage=data["montant_dommage"],
+            hair_ttc=HAIR_TTC_FORFAIT,
+            excel_file=EXCEL_PATH.name,
+            excel_row=result["row_number"],
+            created_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        session.add(sinistre_entry)
+
         return PVResponse(
             success=True,
             message=f"PV ajouté manuellement à la ligne {result['line_number']}",
@@ -379,6 +440,7 @@ async def add_manual(
             }
         )
     except Exception as e:
+        logger.exception("POST /add-manual : erreur pour sinistre=%s", sinistre)
         raise HTTPException(500, f"Erreur: {str(e)}")
 
 
@@ -412,8 +474,25 @@ async def upload_excel(file: UploadFile = File(...)):
 
     return {"success": True, "message": "Fichier Excel mis à jour"}
 
+
+@app.get("/logs")
+async def get_logs(lines: int = 200):
+    """Retourne les dernières lignes du fichier de log (debug)."""
+    return {"logs": read_logs(max_lines=lines)}
+
+
+@app.delete("/logs")
+async def delete_logs():
+    """Vide le fichier de log courant."""
+    clear_logs()
+    logger.info("Logs purgés via DELETE /logs")
+    return {"success": True, "message": "Logs effacés"}
+
 @app.post("/pvs", status_code=201)
-async def process_pv(files: list[UploadFile] = File(...)):
+async def process_pv(
+    files: list[UploadFile],                   
+    session: SessionDep
+):
     """
     Traite un ou plusieurs PV PDF :
     validation → parsing → écriture Excel mensuel → enregistrement SQLite,
@@ -421,6 +500,9 @@ async def process_pv(files: list[UploadFile] = File(...)):
     """
     if not files:
         raise HTTPException(400, "Aucun fichier fourni.")
+
+    logger.info("POST /pvs : réception de %d fichier(s) : %s",
+                len(files), [f.filename for f in files])
 
     # 1. Validation et sauvegarde temporaire de tous les PDF
     pdf_paths = []
@@ -444,6 +526,7 @@ async def process_pv(files: list[UploadFile] = File(...)):
                 parsed.append((filename, data))
 
         if errors:
+            logger.warning("POST /pvs : validation échouée : %s", errors)
             raise HTTPException(
                 422,
                 detail={"message": "Champs manquants ou invalides", "errors": errors},
@@ -454,21 +537,25 @@ async def process_pv(files: list[UploadFile] = File(...)):
         for filename, data in parsed:
             excel_path = get_monthly_excel()
             excel_row, total, _backup = add_pv_to_excel(data, str(excel_path))
-            with get_db() as conn:
-                cursor = conn.execute(
-                    """INSERT INTO sinistres
-                       (assure, tiers, sinistre, date_accident, montant_dommage,
-                        hair_ttc, excel_file, excel_row, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        data["assure"], data["tiers"], data["sinistre"],
-                        data["date_accident"], data["montant_dommage"],
-                        HAIR_TTC_FORFAIT, excel_path.name, excel_row,
-                        datetime.now().isoformat(timespec="seconds"),
-                    ),
-                )
+            sessionData = Sinistre(
+                assure=data["assure"],
+                tiers=data["tiers"],
+                sinistre=data["sinistre"],
+                date_accident=data["date_accident"],
+                montant_dommage=data["montant_dommage"],
+                hair_ttc=HAIR_TTC_FORFAIT,
+                excel_file=excel_path.name,
+                excel_row=excel_row,
+                created_at=datetime.now().isoformat(timespec="seconds"),
+            )
+            session.add(sessionData)
+
+            logger.info(
+                "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
+                data["sinistre"], data["assure"], excel_path.name, excel_row,
+            )
             results.append({
-                "id": cursor.lastrowid,
+                "id": sessionData.id,
                 "fichier": filename,
                 **data,
                 "hair_ttc": HAIR_TTC_FORFAIT,
@@ -478,6 +565,9 @@ async def process_pv(files: list[UploadFile] = File(...)):
             })
 
         return JSONResponse(status_code=201, content={"traites": len(results), "resultats": results})
+    except Exception as e:
+        logger.exception("POST /pvs : erreur lors du traitement des PVs : %s", e)
+        raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
     finally:
         # 4. Suppression des PDF temporaires dans tous les cas
         for _filename, pdf_path in pdf_paths:
