@@ -2,61 +2,69 @@
 
 ## Aperçu du projet
 
-Projet Python en cours de démarrage autour de l'automatisation de l'expertise automobile (sinistres) : extraction de données depuis des PV au format PDF et alimentation d'un fichier Excel récapitulatif. Le projet semble évoluer vers une API web (FastAPI), mais l'application web n'est pour l'instant qu'un squelette.
+Projet Python d'automatisation de l'expertise automobile (sinistres) : extraction de données depuis des PV au format PDF et alimentation d'un fichier Excel récapitulatif, désormais exposé via une **API FastAPI** avec stockage SQLite.
 
 État actuel du code :
 
-- `excel_manager.py` — le cœur fonctionnel du projet. Script CLI (docstring mentionnant un ancien nom `auto_pv_excel.py`) qui :
-  - extrait le texte d'un PV PDF avec **PyPDF2** (`extract_text_from_pdf`) ;
-  - en parse les champs clés par expressions régulières : assuré, tiers, n° de sinistre (10 chiffres commençant par `260`), date d'accident (JJ/MM/AAAA), montant des dommages en dinars (`parse_pv_pdf`) ;
-  - demande interactivement les champs manquants (`ask_missing`), sauf en mode `--auto` ;
-  - ajoute une ligne dans le classeur Excel avec **openpyxl** et met à jour la ligne « Total » (formule `SUM` sur la colonne L) ainsi que la mention « Arrêtons à la somme de … » en lettres françaises (`nombre_en_lettres`, conversion simplifiée des entiers en français) ;
-  - crée une sauvegarde horodatée `*_backup_YYYYMMDD_HHMMSS.xlsx` avant chaque écriture.
-- `main.py` — squelette FastAPI généré par défaut (routes `/` et `/items/{item_id}`), non relié à `excel_manager.py` pour l'instant.
-- `parser.py` — fichier **vide** (placeholder, probablement destiné à accueillir la logique de parsing actuellement dans `excel_manager.py`).
-- `requirements.txt` — **vide**. Les dépendances réelles sont : `PyPDF2`, `openpyxl`, `fastapi` (+ `uvicorn` pour servir l'API).
-- `env.example` — **vide** (aucune variable d'environnement n'est utilisée actuellement).
-- `.gitignore` — **vide**.
-- `storage/app/` — répertoire vide, probablement prévu pour stocker les fichiers PDF/Excel traités.
+- `main.py` — **l'API FastAPI** (point d'entrée principal) :
+  - `POST /pv` — upload d'un ou plusieurs PV PDF (`multipart/form-data`, champ `files`) avec validation (extension `.pdf`, taille ≤ 20 Mo, en-tête `%PDF`, champs parsés complets) → parsing → écriture Excel mensuel → insertion SQLite → **suppression des PDF temporaires** dans tous les cas (`finally`) ;
+  - `GET /sinistres` — liste les sinistres enregistrés en base ;
+  - base SQLite `storage/app/expert_excel.db` (table `sinistres`, créée au démarrage) ;
+  - fichiers Excel mensuels `storage/app/recap/RECAP_YYYY_MM.xlsx`, créés à la demande par copie du modèle `storage/app/RECAP HONORAIRE JUILLET 20226.xlsx` ;
+  - PDF temporaires dans `storage/app/pv/`, supprimés après traitement.
+- `excel_manager.py` — bibliothèque métier **et** script CLI autonome. L'API importe `parse_pv_pdf`, `add_to_excel` et la constante `HAIR_TTC_FORFAIT` :
+  - extraction du texte d'un PV PDF avec **PyPDF2** (`extract_text_from_pdf`) ;
+  - parsing par regex : assuré, tiers, n° de sinistre (10 chiffres `260…`), date d'accident (JJ/MM/AAAA), montant en dinars (`parse_pv_pdf`) ;
+  - ajout d'une ligne dans le classeur avec **openpyxl**, mise à jour de la ligne « Total » (formule `SUM` colonne L) et de la mention « Arrêtons à la somme de … » en lettres françaises (`nombre_en_lettres`) ;
+  - sauvegarde horodatée `*_backup_YYYYMMDD_HHMMSS.xlsx` avant chaque écriture ;
+  - usage CLI interactif conservé (`ask_missing`, `--auto`, `--montant`).
+- `parser.py` — fichier **vide** (placeholder).
+- `requirements.txt` — dépendances : `fastapi`, `uvicorn`, `openpyxl`, `PyPDF2`, `python-multipart`.
+- `env.example` — **vide** (aucune variable d'environnement utilisée).
+- `.gitignore` — ignore `.venv/`, `__pycache__/`, `storage/` et `*.db`.
+- `storage/app/` — données de l'application : modèle Excel, PDF temporaires (`pv/`), Excel mensuels (`recap/`), base SQLite. **Ignoré par git.**
 
 ## Stack technique
 
-- Python 3.10+ (utilisation du type union `str | None` dans `main.py`) ; l'interpréteur local est Python 3.14 (`__pycache__/main.cpython-314.pyc`).
-- Bibliothèques : PyPDF2 (extraction PDF), openpyxl (manipulation Excel), FastAPI (API web, squelette).
-- Pas de framework de test, pas de linter/formateur configuré, pas de CI, pas de `pyproject.toml` — aucun fichier de configuration de build n'existe.
+- Python 3.10+ (interpréteur local : Python 3.14). Un venv `.venv/` existe à la racine.
+- Bibliothèques : FastAPI + uvicorn (API), python-multipart (uploads), PyPDF2 (extraction PDF), openpyxl (Excel), sqlite3 (stdlib, stockage).
+- Pas de framework de test, pas de linter/formateur configuré, pas de CI, pas de `pyproject.toml`.
 
 ## Commandes
 
 ```bash
-# Installer les dépendances (requirements.txt est vide, installer à la main)
-pip install PyPDF2 openpyxl fastapi uvicorn
+# Installer les dépendances
+pip install -r requirements.txt   # ou utiliser le venv : .venv/bin/pip install -r requirements.txt
 
-# Traiter un PV PDF et l'ajouter au fichier Excel récapitulatif
-python excel_manager.py --pdf "PV_NOM.pdf" --excel "RECAP.xlsx"
-# Options : --montant 19176.50  (forcer le montant)
-#           --auto              (mode non-interactif, échoue si champs manquants)
+# Lancer l'API
+uvicorn main:app --reload          # docs interactives : http://127.0.0.1:8000/docs
 
-# Lancer l'API FastAPI (squelette)
-uvicorn main:app --reload
+# Traiter un ou plusieurs PV via l'API
+curl -F "files=@PV_NOM.pdf" http://127.0.0.1:8000/pv
+
+# Usage CLI historique (inchangé)
+python excel_manager.py --pdf "PV_NOM.pdf" --excel "RECAP.xlsx" [--montant 19176.50] [--auto]
 ```
 
-Il n'existe **aucun test** ni suite de tests. Toute vérification se fait en exécutant le script sur un vrai PV/PDF + classeur.
+Il n'existe **aucun test** automatisé. Vérification manuelle : `fastapi.testclient` (nécessite `httpx`/`httpx2`) ou curl contre l'API lancée.
 
 ## Conventions de code
 
-- Langue du projet : **français** — docstrings, commentaires, messages CLI, chaînes métier. Écrire tout nouveau commentaire/docstring en français.
-- Constantes de configuration regroupées en tête de module (`HAIR_TTC_FORFAIT = 400`, `HEADER_ROW = 7`, `AGENCES_TIERS`).
-- Fonctions courtes avec docstring française ; imports `try/except` avec message d'installation pour les dépendances optionnelles du script CLI.
-- Le parsing repose sur des regex sensibles au format exact du PDF (ex. « Montant vétusté: », bloc « Agence Tiers: ») : toute modification du format des PV impose d'ajuster `parse_pv_pdf`.
+- Langue du projet : **français** — docstrings, commentaires, messages CLI/API, chaînes métier. Écrire tout nouveau commentaire/docstring en français.
+- Constantes de configuration regroupées en tête de module (`HAIR_TTC_FORFAIT`, `HEADER_ROW`, `PV_DIR`, `RECAP_DIR`, `DB_PATH`, `TEMPLATE_XLSX`).
+- Fonctions courtes avec docstring française.
+- Le parsing repose sur des regex sensibles au format exact du PDF : toute modification du format des PV impose d'ajuster `parse_pv_pdf`.
 - Structure Excel attendue : en-têtes à la ligne 7, colonnes N°(A) / ASSURE(B) / TIERS(C) / SINISTRE(D) / D-ACCIDENT(E) / M-DOMMAGE(F) / HAIR TTC(L), ligne « Total » détectée par la valeur `Total` en colonne B.
+- L'API valide **tous** les PDF avant toute écriture : en cas d'erreur (422), rien n'est écrit ni en Excel ni en base.
 
 ## Sécurité
 
 - Avant toute modification d'un classeur, `add_to_excel` crée systématiquement une copie de sauvegarde horodatée — ne pas supprimer ce mécanisme.
-- Ne pas committer de PDF de PV ni de fichiers Excel réels (données personnelles d'assurés) ; le répertoire `storage/` est destiné à ces fichiers et devrait être ignoré par git (le `.gitignore` est actuellement vide — à compléter).
+- Ne pas committer de PDF de PV ni de fichiers Excel réels (données personnelles d'assurés) ; `storage/` est ignoré par git.
 - Aucun secret ni variable d'environnement n'est utilisé à ce jour.
 
 ## Points d'attention pour les agents
 
-- `parser.py`, `requirements.txt`, `env.example` et `.gitignore` sont vides : ce sont des placeholders, pas des oublis à « réparer » sans instruction.
-- `main.py` (FastAPI) et `excel_manager.py` (CLI) sont deux entrées indépendantes et non intégrées entre elles.
+- `parser.py` et `env.example` sont vides : ce sont des placeholders, pas des oublis à « réparer » sans instruction.
+- `main.py` (API) et `excel_manager.py` (CLI) partagent la même logique métier mais restent deux entrées indépendantes ; toute évolution du parsing/écriture Excel se fait dans `excel_manager.py` et bénéficie aux deux.
+- Le nom du fichier modèle contient une coquille (« 20226 ») : c'est le nom réel du fichier, ne pas le « corriger » sans renommer le fichier lui-même.
