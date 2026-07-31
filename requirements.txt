@@ -1,5 +1,0 @@
-fastapi
-uvicorn
-openpyxl
-PyPDF2
-python-multipart
