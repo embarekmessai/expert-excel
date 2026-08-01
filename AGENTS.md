@@ -39,8 +39,8 @@ Projet Python d'automatisation de l'expertise automobile (sinistres) : extractio
 # Installer les dépendances
 pip install -r requirements.txt   # ou utiliser le venv : .venv/bin/pip install -r requirements.txt
 
-# Lancer l'API
-uvicorn main:app --reload          # docs interactives : http://127.0.0.1:8000/docs
+# Lancer l'API avec uv (instruction générale)
+uv run uvicorn main:app --reload   # docs interactives : http://127.0.0.1:8000/docs
 
 # Traiter un ou plusieurs PV via l'API
 curl -F "files=@PV_NOM.pdf" http://127.0.0.1:8000/pvs
