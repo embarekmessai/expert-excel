@@ -7,7 +7,7 @@ Expose le traitement des PV PDF en API :
 - parsing via excel_manager.parse_pv_pdf ;
 - stockage des données en SQLite (storage/app/expert_excel.db) ;
 - écriture dans un fichier Excel mensuel (storage/app/recap/RECAP_YYYY-MM.xlsx),
-  créé à partir du modèle storage/app/RECAP HONORAIRE JUILLET 20226.xlsx ;
+  créé à partir du modèle storage/app/RECAP_HONORAIRE.xlsx ;
 - les PDF sont stockés temporairement dans storage/app/pv puis supprimés
   à la fin du traitement.
 """
@@ -65,50 +65,6 @@ class PVResponse(BaseModel):
     data: Optional[dict] = None
     errors: Optional[list] = None
 
-
-
-# ───────────────────────────────────────────────────────────────
-# BASE DE DONNÉES SQLITE
-# ───────────────────────────────────────────────────────────────
-# @contextmanager
-# def get_db():
-#     """Fournit une connexion SQLite avec commit/rollback automatiques."""
-#     conn = sqlite3.connect(DB_PATH)
-#     conn.row_factory = sqlite3.Row
-#     try:
-#         yield conn
-#         conn.commit()
-#     except Exception as e:
-#         logger.exception("Erreur lors de l'accès à la base de données : %s", e)
-#         conn.rollback()
-#         raise
-#     finally:
-#         conn.close()
-
-
-# def init_db():
-#     """Crée la table des sinistres si elle n'existe pas."""
-#     with get_db() as conn:
-#         conn.execute("""
-#             CREATE TABLE IF NOT EXISTS sinistres (
-#                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-#                 assure TEXT NOT NULL,
-#                 tiers TEXT,
-#                 sinistre TEXT NOT NULL,
-#                 date_accident TEXT,
-#                 montant_dommage REAL NOT NULL,
-#                 hair_ttc REAL NOT NULL,
-#                 excel_file TEXT NOT NULL,
-#                 excel_row INTEGER NOT NULL,
-#                 created_at TEXT NOT NULL
-#             )
-#         """)
-
-
-# @asynccontextmanager
-# async def lifespan(app: FastAPI):
-#     init_db()
-#     logger.info("API démarrée, stockage prêt, base de données initialisée.")
 
 
 app = FastAPI(

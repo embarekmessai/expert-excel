@@ -25,7 +25,7 @@ Projet Python d'automatisation de l'expertise automobile (sinistres) : extractio
 - `requirements.txt` — dépendances : `fastapi`, `uvicorn`, `openpyxl`, `PyPDF2`, `python-multipart`.
 - `env.example` — **vide** (aucune variable d'environnement utilisée).
 - `README.md` — une seule ligne, sans valeur documentaire.
-- `storage/app/` — données de l'application (**ignoré par git**) : `RECAP_HONORAIRE.xlsx` (Excel courant), `RECAP HONORAIRE JUILLET 20226.xlsx` (modèle original), `pv/` (PDF temporaires), `recap/` (Excel mensuels, créé au démarrage), `expert_excel.db` (SQLite).
+- `storage/app/` — données de l'application (**ignoré par git**) : `RECAP_HONORAIRE.xlsx` (Excel courant), `RECAP_HONORAIRE.xlsx` (modèle original), `pv/` (PDF temporaires), `recap/` (Excel mensuels, créé au démarrage), `expert_excel.db` (SQLite).
 
 ## Stack technique
 
@@ -66,7 +66,7 @@ Il n'existe **aucun test** automatisé. Vérification manuelle : `fastapi.testcl
 ## Points d'attention pour les agents
 
 - **Incohérences connues du code actuel** (à connaître avant de modifier, ne pas « réparer » sans instruction) :
-  - `helpers.py` définit `TEMPLATE_XLSX = STORAGE_DIR / "RECAP HONORAIRE JUILLET 20226.xlsx"` (corrigé : pointait avant vers un `template.xlsx` inexistant, ce qui faisait échouer `get_monthly_excel()` en 500).
+  - `helpers.py` définit `TEMPLATE_XLSX = STORAGE_DIR / "RECAP_HONORAIRE.xlsx"` (corrigé : pointait avant vers un `template.xlsx` inexistant, ce qui faisait échouer `get_monthly_excel()` en 500).
   - `add_pv_to_excel` s'arrête désormais à la ligne « Total » pour calculer la dernière ligne de données (corrigé : les nouvelles lignes étaient ajoutées **sous** le bloc Total/Arrêtons, provoquant des erreurs `MergedCell`).
   - Les `session.add(...)` de `main.py` sont suivis de `session.commit()` (corrigé : rien n'était jamais persisté en SQLite).
   - `main.py` définit un `lifespan` (création des dossiers + `init_db()`) mais **ne le passe pas à `FastAPI(...)`** : il n'est jamais exécuté. La table SQLite n'est créée que si la base existe déjà.
