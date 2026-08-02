@@ -4,8 +4,9 @@ from datetime import datetime
 from pathlib import Path
 import openpyxl
 from openpyxl.styles import Font, Alignment, Border, Side
-from helpers import HAIR_TTC_FORFAIT, HEADER_ROW
+from helpers import HAIR_TTC_FORFAIT
 
+HEADER_ROW = 7
 
 def nombre_en_lettres(n: int) -> str:
     """Convertit un nombre entier en lettres français."""
@@ -43,7 +44,7 @@ def nombre_en_lettres(n: int) -> str:
     return convert(n)
 
 
-def add_pv_to_excel(data: dict, excel_path: str) -> dict:
+def  add_pv_to_excel(data: dict, excel_path: str) -> dict:
     """
     Ajoute un PV au fichier Excel et met à jour les totaux.
     Retourne un dict avec les infos de la ligne ajoutée.
@@ -51,13 +52,17 @@ def add_pv_to_excel(data: dict, excel_path: str) -> dict:
     wb = openpyxl.load_workbook(excel_path)
     ws = wb.active
 
-    # Trouver la dernière ligne de données (en s'arrêtant à la ligne « Total »)
+    # Repérer la dernière ligne de données, la ligne « Total » et la ligne « Arrêtons »
     last_data_row = HEADER_ROW
+    total_row = None
+    arretons_row = None
     for row in range(HEADER_ROW + 1, ws.max_row + 1):
-        val = ws.cell(row=row, column=2).value
-        if val and str(val).strip() == "Total":
-            break
-        if val and str(val).strip():
+        val_b = ws.cell(row=row, column=2).value
+        if val_b and str(val_b).strip() == "Total":
+            total_row = row
+        elif val_b and "Arrêtons" in str(val_b):
+            arretons_row = row
+        elif ws.cell(row=row, column=1).value not in (None, ""):
             last_data_row = row
 
     new_row = last_data_row + 1
@@ -72,21 +77,26 @@ def add_pv_to_excel(data: dict, excel_path: str) -> dict:
     ws.cell(row=new_row, column=6, value=data.get('montant_dommage'))
     ws.cell(row=new_row, column=12, value=HAIR_TTC_FORFAIT)
 
-    # Mettre à jour la ligne Total
+    # Ajouter la ligne Total
     total_row = None
     for row in range(1, ws.max_row + 1):
-        if ws.cell(row=row, column=2).value == "Total":
+        if ws.cell(row=row, column=1).value == "":
             total_row = row
             break
+
+    # Somme réelle des montants de la colonne 12 (L)
+    total_amount = sum(
+        ws.cell(row=r, column=12).value or 0
+        for r in range(HEADER_ROW + 1, new_row + 1)
+    )
+    montant_lettres = nombre_en_lettres(total_amount)
 
     if total_row:
         ws.cell(row=total_row, column=2, value="Total")
         ws.cell(row=total_row, column=12,
                 value=f"=SUM(L{HEADER_ROW+1}:L{new_row})")
 
-        arretons_row = total_row + 1
-        total_amount = new_num * HAIR_TTC_FORFAIT
-        montant_lettres = nombre_en_lettres(total_amount)
+        arretons_row = total_row + 3
         ws.cell(row=arretons_row, column=2,
                 value=f"Arrêtons à la somme de: {montant_lettres} Dinars .")
 
@@ -96,7 +106,7 @@ def add_pv_to_excel(data: dict, excel_path: str) -> dict:
     return {
         "row_number": new_row,
         "line_number": new_num,
-        "total_amount": new_num * HAIR_TTC_FORFAIT,
+        "total_amount": total_amount,
         "total_text": f"{montant_lettres} Dinars",
     }
 
