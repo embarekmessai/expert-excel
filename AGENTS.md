@@ -55,7 +55,7 @@ Il n'existe **aucun test** automatisé. Vérification manuelle : `fastapi.testcl
 - Fonctions courtes avec docstring française.
 - Le parsing repose sur des regex sensibles au format exact du PDF : toute modification du format des PV impose d'ajuster `parse_pv_pdf` dans `parser.py`.
 - Structure Excel attendue : en-têtes à la ligne 7 (`HEADER_ROW`), colonnes N°(A) / ASSURE(B) / TIERS(C) / SINISTRE(D) / D-ACCIDENT(E) / M-DOMMAGE(F) / HAIR TTC(L), ligne « Total » détectée par la valeur `Total` en colonne B.
-- `POST /pvs` valide **tous** les PDF avant toute écriture : en cas d'erreur (422), rien n'est écrit ni en Excel ni en base.
+- `POST /pvs` poursuit le traitement même si des champs extraits sont manquants (valeurs `None` en Excel et en base, warning dans les logs) ; seuls les PDF illisibles provoquent une 422 avant toute écriture.
 
 ## Sécurité
 
@@ -66,7 +66,9 @@ Il n'existe **aucun test** automatisé. Vérification manuelle : `fastapi.testcl
 ## Points d'attention pour les agents
 
 - **Incohérences connues du code actuel** (à connaître avant de modifier, ne pas « réparer » sans instruction) :
-  - `helpers.py` définit `TEMPLATE_XLSX = BASE_DIR / "template.xlsx"`, **fichier inexistant** : le vrai modèle est `storage/app/RECAP HONORAIRE JUILLET 20226.xlsx`. `get_monthly_excel()` lèvera donc une 500 si l'Excel mensuel n'existe pas déjà.
+  - `helpers.py` définit `TEMPLATE_XLSX = STORAGE_DIR / "RECAP HONORAIRE JUILLET 20226.xlsx"` (corrigé : pointait avant vers un `template.xlsx` inexistant, ce qui faisait échouer `get_monthly_excel()` en 500).
+  - `add_pv_to_excel` s'arrête désormais à la ligne « Total » pour calculer la dernière ligne de données (corrigé : les nouvelles lignes étaient ajoutées **sous** le bloc Total/Arrêtons, provoquant des erreurs `MergedCell`).
+  - Les `session.add(...)` de `main.py` sont suivis de `session.commit()` (corrigé : rien n'était jamais persisté en SQLite).
   - `main.py` définit un `lifespan` (création des dossiers + `init_db()`) mais **ne le passe pas à `FastAPI(...)`** : il n'est jamais exécuté. La table SQLite n'est créée que si la base existe déjà.
   - `POST /pvs` est **défini deux fois** dans `main.py` (la seconde définition écrase la première ; les deux corps sont identiques).
   - `/pvs` écrit dans l'Excel **mensuel** (`recap/RECAP_YYYY_MM.xlsx`) tandis que `/add`, `/stats`, `/pvs` (GET), `/download` utilisent l'Excel **courant** (`RECAP_HONORAIRE.xlsx`) : deux flux de fichiers distincts coexistent.
