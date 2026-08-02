@@ -207,7 +207,6 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
                 session.add(excelfile)
                 session.commit()
                 session.refresh(excelfile)
-                logger.info("New File added", excelfile)
                 
             sessionSinistre = Sinistres(
                 excel_recap_id=excelfile.id,
