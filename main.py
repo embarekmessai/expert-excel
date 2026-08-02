@@ -214,9 +214,10 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
                 continue
             missing = validate_parsed_data(data, filename)
             if missing:
-                errors.extend(missing)
-            else:
-                parsed.append((filename, data))
+                # Champs manquants : on continue quand même avec des valeurs nulles
+                logger.warning("POST /pvs : champs manquants pour %s : %s",
+                               filename, missing)
+            parsed.append((filename, data))
 
         if errors:
             logger.warning("POST /pvs : validation échouée : %s", errors)
@@ -229,7 +230,9 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
         results = []
         for filename, data in parsed:
             excel_path = get_monthly_excel()
-            excel_row, total, _backup = add_pv_to_excel(data, str(excel_path))
+            result = add_pv_to_excel(data, str(excel_path))
+            excel_row = result["row_number"]
+            total = result["total_amount"]
             added_sinistre = Sinistre(
                 assure=data["assure"],
                 tiers=data["tiers"],
@@ -242,6 +245,8 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
                 created_at=datetime.now().isoformat(timespec="seconds"),
             )
             session.add(added_sinistre)
+            session.commit()
+            session.refresh(added_sinistre)
 
             logger.info(
                 "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
@@ -428,6 +433,7 @@ async def add_manual(
             created_at=datetime.now().isoformat(timespec="seconds"),
         )
         session.add(sinistre_entry)
+        session.commit()
 
         return PVResponse(
             success=True,
@@ -521,9 +527,10 @@ async def process_pv(
                 continue
             missing = validate_parsed_data(data, filename)
             if missing:
-                errors.extend(missing)
-            else:
-                parsed.append((filename, data))
+                # Champs manquants : on continue quand même avec des valeurs nulles
+                logger.warning("POST /pvs : champs manquants pour %s : %s",
+                               filename, missing)
+            parsed.append((filename, data))
 
         if errors:
             logger.warning("POST /pvs : validation échouée : %s", errors)
@@ -536,7 +543,9 @@ async def process_pv(
         results = []
         for filename, data in parsed:
             excel_path = get_monthly_excel()
-            excel_row, total, _backup = add_pv_to_excel(data, str(excel_path))
+            result = add_pv_to_excel(data, str(excel_path))
+            excel_row = result["row_number"]
+            total = result["total_amount"]
             sessionData = Sinistre(
                 assure=data["assure"],
                 tiers=data["tiers"],
@@ -549,6 +558,8 @@ async def process_pv(
                 created_at=datetime.now().isoformat(timespec="seconds"),
             )
             session.add(sessionData)
+            session.commit()
+            session.refresh(sessionData)
 
             logger.info(
                 "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
