@@ -3,3 +3,4 @@ __pycache__/
 storage/
 *.db
 *.xlsx
+.DS_Store
