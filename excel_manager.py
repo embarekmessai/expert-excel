@@ -51,10 +51,12 @@ def add_pv_to_excel(data: dict, excel_path: str) -> dict:
     wb = openpyxl.load_workbook(excel_path)
     ws = wb.active
 
-    # Trouver la dernière ligne de données
+    # Trouver la dernière ligne de données (en s'arrêtant à la ligne « Total »)
     last_data_row = HEADER_ROW
     for row in range(HEADER_ROW + 1, ws.max_row + 1):
         val = ws.cell(row=row, column=2).value
+        if val and str(val).strip() == "Total":
+            break
         if val and str(val).strip():
             last_data_row = row
 
