@@ -20,3 +20,6 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.fastapi]
+entrypoint = "main:app"
