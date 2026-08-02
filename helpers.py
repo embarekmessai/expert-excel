@@ -15,7 +15,6 @@ MAX_PDF_SIZE = 20 * 1024 * 1024  # 20 Mo
 TEMPLATE_XLSX = STORAGE_DIR / "RECAP_HONORAIRE.xlsx"
 
 HAIR_TTC_FORFAIT = 400
-HEADER_ROW = 7
 # ───────────────────────────────────────────────────────────────
 # HELPERS
 # ───────────────────────────────────────────────────────────────
