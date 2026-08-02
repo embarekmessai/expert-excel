@@ -196,7 +196,6 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
             statement = select(ExcelRecaps).where(ExcelRecaps.title == f"RECAP_{datetime.now():%Y_%m}")
             excelfile = session.exec(statement).first()
 
-        
             if not excelfile:
                 # 3. INSERT — Nouvelle donnée
                 excelfile = ExcelRecaps(
