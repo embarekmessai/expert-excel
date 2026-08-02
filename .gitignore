@@ -1,6 +1,11 @@
 .venv/
 __pycache__/
-storage/
+/storage/*.key
+/storage/logs
+/storage/app/pv/*
+/storage/app/*.xlsx
+
+!storage/app/RECAP_HONORAIRE.xlsx
+
 *.db
-*.xlsx
 .DS_Store
