@@ -35,7 +35,8 @@ from database.database import get_session, create_db_and_tables
 from excel_manager import add_pv_to_excel, get_excel_stats, get_all_pvs
 from helpers import HAIR_TTC_FORFAIT, get_monthly_excel, save_and_validate_pdf, validate_parsed_data
 from logger_config import clear_logs, get_logger, read_logs
-from models.sinistre import Sinistre
+from models.sinistre import Sinistres
+from models.excel_recap import ExcelRecaps
 
 logger = get_logger()
 
@@ -179,9 +180,9 @@ def read_sinistres(
     session: SessionDep,
     offset: int = 0,
     limit: Annotated[int, Query(le=100)] = 100,
-) -> list[Sinistre]:
+) -> list[Sinistres]:
     """Liste tous les sinistres enregistrés en base."""
-    sinistres = session.exec(select(Sinistre).offset(offset).limit(limit)).all()
+    sinistres = session.exec(select(Sinistres).offset(offset).limit(limit)).all()
     return sinistres
 
 @app.post("/pvs", status_code=201)
@@ -233,32 +234,53 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
             result = add_pv_to_excel(data, str(excel_path))
             excel_row = result["row_number"]
             total = result["total_amount"]
-            added_sinistre = Sinistre(
+            now = datetime.now().isoformat(timespec="seconds")
+
+            # Check if excel exists 
+            statement = select(ExcelRecaps).where(ExcelRecaps.title == f"RECAP_{datetime.now():%Y_%m}")
+            excelfile = session.exec(statement).first()
+
+        
+            if not excelfile:
+                # 3. INSERT — Nouvelle donnée
+                excelfile = ExcelRecaps(
+                    title=f"RECAP_{datetime.now():%Y_%m}",
+                    path=str(excel_path.name),
+                    raws=excel_row,
+                    created_at=now,
+                )
+                session.add(excelfile)
+                session.commit()
+                session.refresh(excelfile)
+                logger.info("New File added", excelfile)
+                
+            sessionSinistre = Sinistres(
+                excel_recap_id=excelfile.id,
                 assure=data["assure"],
                 tiers=data["tiers"],
                 sinistre=data["sinistre"],
                 date_accident=data["date_accident"],
                 montant_dommage=data["montant_dommage"],
                 hair_ttc=HAIR_TTC_FORFAIT,
-                excel_file=excel_path.name,
-                excel_row=excel_row,
-                created_at=datetime.now().isoformat(timespec="seconds"),
+                pdf_file=filename,
+                # excel_row=excel_row,
+                created_at=now,
             )
-            session.add(added_sinistre)
+            session.add(sessionSinistre)
             session.commit()
-            session.refresh(added_sinistre)
+            session.refresh(sessionSinistre)
 
             logger.info(
                 "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
                 data["sinistre"], data["assure"], excel_path.name, excel_row,
             )
             results.append({
-                "id": added_sinistre.id,
+                "id": sessionSinistre.id,
                 "fichier": filename,
                 **data,
                 "hair_ttc": HAIR_TTC_FORFAIT,
-                "excel_file": excel_path.name,
-                "excel_row": excel_row,
+                "excel_file": excelfile.title,
+                "excel_row": excelfile.raws,
                 "total_honoraires": total,
             })
 
@@ -266,10 +288,10 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
     except Exception as e:
         logger.exception("POST /pvs : erreur lors du traitement des PVs : %s", e)
         raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
-    finally:
-        # 4. Suppression des PDF temporaires dans tous les cas
-        for _filename, pdf_path in pdf_paths:
-            pdf_path.unlink(missing_ok=True)
+    # finally:
+    #     # 4. Suppression des PDF temporaires dans tous les cas
+    #     for _filename, pdf_path in pdf_paths:
+    #         pdf_path.unlink(missing_ok=True)
 
 
 
@@ -421,7 +443,7 @@ async def add_manual(
 
     try:
         result = add_pv_to_excel(data, str(EXCEL_PATH))
-        sinistre_entry = Sinistre(
+        sinistre_entry = Sinistres(
             assure=data["assure"],
             tiers=data["tiers"],
             sinistre=data["sinistre"],
@@ -494,92 +516,113 @@ async def delete_logs():
     logger.info("Logs purgés via DELETE /logs")
     return {"success": True, "message": "Logs effacés"}
 
-@app.post("/pvs", status_code=201)
-async def process_pv(
-    files: list[UploadFile],                   
-    session: SessionDep
-):
-    """
-    Traite un ou plusieurs PV PDF :
-    validation → parsing → écriture Excel mensuel → enregistrement SQLite,
-    puis suppression des PDF temporaires.
-    """
-    if not files:
-        raise HTTPException(400, "Aucun fichier fourni.")
+# @app.post("/pvs", status_code=201)
+# async def process_pv(
+#     files: list[UploadFile],                   
+#     session: SessionDep
+# ):
+#     """
+#     Traite un ou plusieurs PV PDF :
+#     validation → parsing → écriture Excel mensuel → enregistrement SQLite,
+#     puis suppression des PDF temporaires.
+#     """
+#     if not files:
+#         raise HTTPException(400, "Aucun fichier fourni.")
 
-    logger.info("POST /pvs : réception de %d fichier(s) : %s",
-                len(files), [f.filename for f in files])
+#     logger.info("POST /pvs : réception de %d fichier(s) : %s",
+#                 len(files), [f.filename for f in files])
 
-    # 1. Validation et sauvegarde temporaire de tous les PDF
-    pdf_paths = []
-    try:
-        for file in files:
-            pdf_paths.append((file.filename, await save_and_validate_pdf(file)))
+#     # 1. Validation et sauvegarde temporaire de tous les PDF
+#     pdf_paths = []
+#     try:
+#         for file in files:
+#             pdf_paths.append((file.filename, await save_and_validate_pdf(file)))
 
-        # 2. Parsing de tous les PDF — on valide tout avant d'écrire quoi que ce soit
-        parsed = []
-        errors = []
-        for filename, pdf_path in pdf_paths:
-            try:
-                data = parse_pv_pdf(str(pdf_path))
-            except Exception as exc:
-                errors.append(f"{filename}: échec de lecture du PDF ({exc})")
-                continue
-            missing = validate_parsed_data(data, filename)
-            if missing:
-                # Champs manquants : on continue quand même avec des valeurs nulles
-                logger.warning("POST /pvs : champs manquants pour %s : %s",
-                               filename, missing)
-            parsed.append((filename, data))
+#         # 2. Parsing de tous les PDF — on valide tout avant d'écrire quoi que ce soit
+#         parsed = []
+#         errors = []
+#         for filename, pdf_path in pdf_paths:
+#             try:
+#                 data = parse_pv_pdf(str(pdf_path))
+#             except Exception as exc:
+#                 errors.append(f"{filename}: échec de lecture du PDF ({exc})")
+#                 continue
+#             missing = validate_parsed_data(data, filename)
+#             if missing:
+#                 # Champs manquants : on continue quand même avec des valeurs nulles
+#                 logger.warning("POST /pvs : champs manquants pour %s : %s",
+#                                filename, missing)
+#             parsed.append((filename, data))
 
-        if errors:
-            logger.warning("POST /pvs : validation échouée : %s", errors)
-            raise HTTPException(
-                422,
-                detail={"message": "Champs manquants ou invalides", "errors": errors},
-            )
+#         if errors:
+#             logger.warning("POST /pvs : validation échouée : %s", errors)
+#             raise HTTPException(
+#                 422,
+#                 detail={"message": "Champs manquants ou invalides", "errors": errors},
+#             )
 
-        # 3. Écriture Excel + SQLite
-        results = []
-        for filename, data in parsed:
-            excel_path = get_monthly_excel()
-            result = add_pv_to_excel(data, str(excel_path))
-            excel_row = result["row_number"]
-            total = result["total_amount"]
-            sessionData = Sinistre(
-                assure=data["assure"],
-                tiers=data["tiers"],
-                sinistre=data["sinistre"],
-                date_accident=data["date_accident"],
-                montant_dommage=data["montant_dommage"],
-                hair_ttc=HAIR_TTC_FORFAIT,
-                excel_file=excel_path.name,
-                excel_row=excel_row,
-                created_at=datetime.now().isoformat(timespec="seconds"),
-            )
-            session.add(sessionData)
-            session.commit()
-            session.refresh(sessionData)
+#         # 3. Écriture Excel + SQLite
+#         results = []
+#         for filename, data in parsed:
+#             excel_path = get_monthly_excel()
+#             result = add_pv_to_excel(data, str(excel_path))
+#             excel_row = result["row_number"]
+#             total = result["total_amount"]
 
-            logger.info(
-                "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
-                data["sinistre"], data["assure"], excel_path.name, excel_row,
-            )
-            results.append({
-                "id": sessionData.id,
-                "fichier": filename,
-                **data,
-                "hair_ttc": HAIR_TTC_FORFAIT,
-                "excel_file": excel_path.name,
-                "excel_row": excel_row,
-                "total_honoraires": total,
-            })
+#             # Check if excel exists 
+#             statement = select(ExcelRecaps).where(ExcelRecaps.title == f"RECAP_{datetime.now():%Y_%m}")
+#             excelfile = session.exec(statement).first()
 
-        return JSONResponse(status_code=201, content={"traites": len(results), "resultats": results})
-    except Exception as e:
-        logger.exception("POST /pvs : erreur lors du traitement des PVs : %s", e)
-        raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
-    finally:
-        # 4. Suppression des PDF temporaires dans tous les cas
-        for _filename, pdf_path in pdf_paths:
-            pdf_path.unlink(missing_ok=True)
+#             now = datetime.now().isoformat(timespec="seconds")
+        
+#             if not excelfile:
+#                 # 3. INSERT — Nouvelle donnée
+#                 excelfile = ExcelRecaps(
+#                     title=f"RECAP_{datetime.now():%Y_%m}",
+#                     path=str(excel_path),
+#                     raws=excel_row,
+#                     created_at=now,
+#                 )
+#                 session.add(excelfile)
+#                 session.commit()
+#                 session.refresh(excelfile)
+#                 logger.info("New File added", excelfile)
+                
+#             sessionSinistre = Sinistres(
+#                 excel_recap_id=excelfile.id,
+#                 assure=data["assure"],
+#                 tiers=data["tiers"],
+#                 sinistre=data["sinistre"],
+#                 date_accident=data["date_accident"],
+#                 montant_dommage=data["montant_dommage"],
+#                 hair_ttc=HAIR_TTC_FORFAIT,
+#                 pdf_file=filename,
+#                 # excel_row=excel_row,
+#                 created_at=now,
+#             )
+#             session.add(sessionSinistre)
+#             session.commit()
+#             session.refresh(sessionSinistre)
+
+#             logger.info(
+#                 "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
+#                 data["sinistre"], data["assure"], excel_path.name, excel_row,
+#             )
+#             results.append({
+#                 "id": sessionSinistre.id,
+#                 "fichier": filename,
+#                 **data,
+#                 "hair_ttc": HAIR_TTC_FORFAIT,
+#                 "excel_file": excel_path.name,
+#                 "excel_row": excel_row,
+#                 "total_honoraires": total,
+#             })
+
+#         return JSONResponse(status_code=201, content={"traites": len(results), "resultats": results})
+#     except Exception as e:
+#         logger.exception("POST /pvs : erreur lors du traitement des PVs : %s", e)
+#         raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
+#     # finally:
+#         # 4. Ajouter les PDF dans la base de donnée
+#         # for _filename, pdf_path in pdf_paths:
+#         #     pdf_path.unlink(missing_ok=True)
