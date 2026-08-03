@@ -30,6 +30,18 @@ def get_monthly_excel() -> Path:
         shutil.copy(TEMPLATE_XLSX, excel_path)
     return excel_path
 
+def get_excel_path_for_month(year: int, month: int) -> Path:
+    """Retourne le fichier Excel du mois donné, créé depuis le modèle si absent."""
+    excel_path = RECAP_DIR / f"RECAP_{year}_{month:02d}.xlsx"
+    if not excel_path.exists():
+        if not TEMPLATE_XLSX.exists():
+            # Create new empty Excel file from template
+            new_excel_path = RECAP_DIR / f"RECAP_{year}_{month:02d}.xlsx"
+            shutil.copy(TEMPLATE_XLSX, new_excel_path)
+            return new_excel_path
+        shutil.copy(TEMPLATE_XLSX, excel_path)
+    return excel_path
+
 
 async def save_and_validate_pdf(file: UploadFile) -> Path:
     """Valide un upload PDF et le sauvegarde dans storage/app/pv."""
