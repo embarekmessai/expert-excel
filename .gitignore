@@ -2,6 +2,7 @@
 __pycache__/
 /storage/*.key
 /storage/logs
+/storage/app/recap/
 /storage/app/pv/*
 /storage/app/*.xlsx
 
