@@ -27,12 +27,13 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from actions.SavePdf import SavePdf
 from parser import parse_pv_pdf
 from sqlmodel import Session, select
 from database.database import get_session, create_db_and_tables
 
 # from excel_manager import HAIR_TTC_FORFAIT, add_to_excel, parse_pv_pdf
-from excel_manager import add_pv_to_excel, get_excel_stats, get_all_pvs
+from excel_manager import add_pv_to_excel, create_sinistres_excel, get_excel_stats, get_all_pvs
 from helpers import HAIR_TTC_FORFAIT, get_monthly_excel, save_and_validate_pdf, validate_parsed_data
 from logger_config import clear_logs, get_logger, read_logs
 from models.sinistre import Sinistres
@@ -155,26 +156,8 @@ async def create_sinistre(files: list[UploadFile], session: SessionDep):
                 len(files), [f.filename for f in files])
 
     # 1. Validation et sauvegarde temporaire de tous les PDF
-    pdf_paths = []
     try:
-        for file in files:
-            pdf_paths.append((file.filename, await save_and_validate_pdf(file)))
-
-        # 2. Parsing de tous les PDF — on valide tout avant d'écrire quoi que ce soit
-        parsed = []
-        errors = []
-        for filename, pdf_path in pdf_paths:
-            try:
-                data = parse_pv_pdf(str(pdf_path))
-            except Exception as exc:
-                errors.append(f"{filename}: échec de lecture du PDF ({exc})")
-                continue
-            missing = validate_parsed_data(data, filename)
-            if missing:
-                # Champs manquants : on continue quand même avec des valeurs nulles
-                logger.warning("POST /pvs : champs manquants pour %s : %s",
-                               filename, missing)
-            parsed.append((filename, data))
+        parsed, errors = await SavePdf(files)
 
         if errors:
             logger.warning("POST /pvs : validation échouée : %s", errors)
@@ -436,6 +419,29 @@ async def download_excel():
         filename="RECAP_HONORAIRE.xlsx",
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
+
+@app.get("/download/excel")
+async def download_monthly_excel(
+    session: SessionDep,
+    offset: int = 0,
+    limit: Annotated[int, Query(le=100)] = 100,
+) -> FileResponse :
+    """Télécharge le fichier Excel mensuel de la Base de données."""
+    sinistres = session.exec(select(Sinistres).offset(offset).limit(limit)).all()
+    if not sinistres:
+        raise HTTPException(404, "Aucun sinistre trouvé dans la base de données")
+    
+    excelfile = create_sinistres_excel(sinistres, datetime.now().month, datetime.now().year)
+
+    return FileResponse(
+        str(excelfile),
+        filename=excelfile.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+    # Create a temporary Excel file with the sinistres data
+
+
 
 
 @app.post("/upload-excel")
