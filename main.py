@@ -476,6 +476,53 @@ async def delete_logs():
     logger.info("Logs purgés via DELETE /logs")
     return {"success": True, "message": "Logs effacés"}
 
+@app.post("/api/sinistres", status_code=201)
+async def create_sinistres(files: list[UploadFile]):
+    """
+    Traite un ou plusieurs PV PDF :
+    validation → parsing → return parsed data,
+    puis suppression des PDF temporaires.
+    """
+    
+    if not files:
+        raise HTTPException(400, "Aucun fichier fourni.")
+
+    logger.info("POST /api/sinistres : réception de %d fichier(s) : %s",
+                len(files), [f.filename for f in files])
+
+    # 1. Validation et sauvegarde temporaire de tous les PDF
+    try:
+        parsed, errors, pdf_paths = await SavePdf(files)
+
+        if errors:
+            logger.warning("POST /api/sinistres : validation échouée : %s", errors)
+            raise HTTPException(
+                422,
+                detail={"message": "Champs manquants ou invalides", "errors": errors},
+            )
+
+        # Retourner les résultats parsés sans les enregistrer dans la base de données ni le fichier Excel
+        results = []
+        for filename, data in parsed:
+            logger.info(
+                "PV enregistré : sinistre=%s assuré=%s fichier=%s ligne_excel=%s",
+                data["sinistre"], data["assure"], "#", "#",
+            )
+            results.append({
+                "fichier": filename,
+                **data
+            })
+
+        return JSONResponse(status_code=201, content={"traites": len(results), "resultats": results})
+    except Exception as e:
+        logger.exception("POST /api/sinistres : erreur lors du traitement des PVs : %s", e)
+        raise HTTPException(500, f"Erreur interne lors du traitement des PVs : {e}")
+    finally:
+        # 4. Suppression des PDF temporaires dans tous les cas
+        for _filename, pdf_path in pdf_paths:
+            pdf_path.unlink(missing_ok=True)
+
+
 # @app.post("/pvs", status_code=201)
 # async def process_pv(
 #     files: list[UploadFile],                   
