@@ -29,4 +29,4 @@ async def SavePdf(files : list):
                             filename, missing)
         parsed.append((filename, data))
 
-    return parsed, errors
+    return parsed, errors, pdf_paths
