@@ -57,7 +57,7 @@ async def save_and_validate_pdf(file: UploadFile) -> Path:
     if not content.startswith(b"%PDF"):
         raise HTTPException(400, f"« {filename} » n'est pas un PDF valide.")
 
-    pdf_path = PV_DIR / f"{uuid.uuid4().hex}_{Path(filename).name}"
+    pdf_path = PV_DIR / (file.filename or f"{uuid.uuid4().hex}_{Path(filename).name}")
     pdf_path.write_bytes(content)
     return pdf_path
 
